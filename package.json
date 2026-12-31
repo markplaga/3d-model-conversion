@@ -1,0 +1,17 @@
+{
+  "name": "3d-model-conversion",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python3 -m http.server 8000",
+    "test": "node --test test/*.test.mjs",
+    "vendor": "esbuild tools/vendor-entry.js --bundle --format=esm --minify --legal-comments=eof --outfile=vendor/lib.js"
+  },
+  "devDependencies": {
+    "@gradio/client": "2.9.0",
+    "esbuild": "^0.28.0",
+    "fflate": "^0.8.2",
+    "meshoptimizer": "^1.0.0",
+    "three": "0.188.0"
+  }
+}

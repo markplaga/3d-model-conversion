@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>3D Model Conversion</title>
+  <meta name="description" content="Turn images into 3D models, clean them up, rig them and convert between GLB, FBX, OBJ, STL, 3MF, PLY and USDZ in your browser.">
+  <meta name="theme-color" content="#22303a">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path fill='%23e0572b' d='M16 2 28 9v14L16 30 4 23V9z'/><path fill='%23fff' opacity='.85' d='M16 6 24.500 11 16 16 7.500 11z'/><path fill='%23fff' opacity='.4' d='M7.500 11 16 16v10l-8.500-5z'/></svg>">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>3D Model Conversion</h1>
+  <button id="nameBtn" class="name" title="Rename this model" hidden></button>
+  <div class="spacer"></div>
+  <button id="undo" class="icon" title="Undo" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 0 12" transform="translate(0 -3)"/></svg></button>
+  <button id="redo" class="icon" title="Redo" aria-label="Redo" disabled><svg viewBox="0 0 24 24"><path d="m15 7 5 5-5 5M20 12H10a6 6 0 0 0 0 12" transform="translate(0 -3)"/></svg></button>
+  <label class="btn">Open file<input id="open" type="file" multiple hidden></label>
+</header>
+<nav class="rail" id="rail" aria-label="Tools"></nav>
+<aside class="panel" id="panel" tabindex="-1"></aside>
+<main class="stage" id="stage">
+  <canvas id="view" aria-label="3D view of the model"></canvas>
+  <div class="empty" id="empty">
+    <h2>Start with an image or a 3D file</h2>
+    <p>Drop it anywhere on this page. Files stay on your device unless you choose an AI engine.</p>
+    <div class="row"><label class="btn primary">Choose a file<input id="open2" type="file" multiple hidden></label><button class="btn" id="sample">Load the sample figure</button></div>
+  </div>
+  <div class="modes" id="modes" role="group" aria-label="View"></div>
+  <dl class="stats" id="stats" hidden></dl>
+  <div class="busy" id="busy" role="status" hidden><span class="spin"></span><span id="busyText"></span><button class="btn" id="cancel" hidden>Cancel</button></div>
+  <div class="toast" id="toast" role="alert" hidden></div>
+</main>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
