@@ -45,13 +45,14 @@ Opens GLB, glTF, OBJ (with MTL and textures), STL, PLY, 3MF, FBX, DAE and USDZ.
 AI generation calls public Hugging Face Spaces from your browser. The image or prompt you
 submit is sent to that Space. They are free, but have queues and usage limits, and their owners can
 change or remove them. A Hugging Face token (optional) raises the limit.
+TRELLIS.2 asks for a long GPU slot, which free accounts may be refused; Hunyuan3D asks for less.
 
 | Use | Space | Licence |
 | --- | --- | --- |
 | Image to 3D | `microsoft/TRELLIS.2` | MIT |
 | Image to 3D | `tencent/Hunyuan3D-2.1` | Tencent, non-commercial |
 | Multi-view | `tencent/Hunyuan3D-2mv` | Tencent, non-commercial |
-| Text to image, then 3D | `prithivMLmods/TRELLIS.2-Text-to-3D` | See the Space |
+| Text to image, before 3D | `black-forest-labs/FLUX.1-schnell` | MIT Space, Apache 2.0 model |
 
 ## Development
 

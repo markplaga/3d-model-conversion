@@ -6,11 +6,12 @@ export const ENGINES = {
   trellis2: { label: 'TRELLIS.2 (best quality)', by: 'Microsoft, MIT licence', space: 'microsoft/TRELLIS.2' },
   hunyuan: { label: 'Hunyuan3D 2.1', by: 'Tencent, non-commercial licence', space: 'tencent/Hunyuan3D-2.1' },
 };
-export const TEXT_SPACE = 'prithivMLmods/TRELLIS.2-Text-to-3D';
+export const TEXT_SPACE = 'black-forest-labs/FLUX.1-schnell';
 export const MULTI = { space: 'tencent/Hunyuan3D-2mv', by: 'Tencent, non-commercial licence' };
 
 const clean = e => {
   const m = String(e?.message || e?.original_msg || e || 'Unknown error');
+  if (/illegal duration|GPU duration|maximum allowed/i.test(m)) return new Error('This engine needs more GPU time than your Hugging Face account allows. Try Hunyuan3D, or use a token from a PRO account.');
   if (/quota|exceeded/i.test(m)) return new Error('The free AI quota is used up for now. Add a Hugging Face token under AI access for a larger quota, or try later.');
   if (/fetch|network|Could not resolve|connect/i.test(m)) return new Error('Could not reach the AI service. Check your connection, or try the other engine.');
   return new Error('The AI service reported: ' + m.slice(0, 240));
@@ -72,7 +73,7 @@ export async function imageTo3D(blob, { engine, token, detail, faces, texture, s
 }
 
 async function hunyuan(app, images, { seed, detail, texture, say, signal, token }) {
-  const args = { caption: null, image: null, mv_image_front: null, mv_image_back: null, mv_image_left: null, mv_image_right: null, ...images,
+  const args = { image: null, mv_image_front: null, mv_image_back: null, mv_image_left: null, mv_image_right: null, ...images,
     steps: detail === 'fast' ? 10 : 30, guidance_scale: 5, seed, octree_resolution: { fast: 196, standard: 256, high: 384 }[detail], check_box_rembg: true, num_chunks: 8000, randomize_seed: false };
   return download(await call(app, texture ? '/generation_all' : '/shape_generation', args, say, signal), /\.glb/i, token);
 }
@@ -80,13 +81,13 @@ async function hunyuan(app, images, { seed, detail, texture, say, signal, token 
 export async function viewsTo3D(blobs, { token, detail, texture, say, signal }) {
   try {
     const app = await connect(MULTI.space, token, say);
-    return await hunyuan(app, Object.fromEntries(Object.entries(blobs).filter(([k]) => k !== 'top').map(([k, b]) => [`mv_image_${k}`, gradioFile(b)])), { seed: 1234, detail, texture, say, signal, token });
+    return await hunyuan(app, { caption: '', ...Object.fromEntries(Object.entries(blobs).filter(([k]) => k !== 'top').map(([k, b]) => [`mv_image_${k}`, gradioFile(b)])) }, { seed: 1234, detail, texture, say, signal, token });
   } catch (e) { if (e.name === 'AbortError') throw e; throw clean(e); }
 }
 
 export async function textToImage(prompt, { token, say, signal }) {
   try {
     const app = await connect(TEXT_SPACE, token, say);
-    return await download(await call(app, '/generate_txt2img', { prompt }, say, signal), /\.(png|webp|jpe?g)/i, token);
+    return await download(await call(app, '/infer', { prompt, seed: 0, randomize_seed: true, width: 1024, height: 1024, num_inference_steps: 4 }, say, signal), /\.(png|webp|jpe?g)/i, token);
   } catch (e) { if (e.name === 'AbortError') throw e; throw clean(e); }
 }

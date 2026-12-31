@@ -7,7 +7,7 @@ import { maskFromImage, signedDistance, solidFromMask, reliefFromImage, visualHu
 import { makeModel, makePart, newMaterial, parts, flatten, colourSampler, faceColours, splitByLabel, capPart, toSRGB, compactPart as compact } from './model.js';
 import { importFile, parseGLB, toGLB, exportModel, EXPORTS, IMPORTS, ext } from './io.js';
 import { guessJoints, bind } from './rig.js';
-import { ENGINES, MULTI, imageTo3D, viewsTo3D, textToImage } from './ai.js';
+import { ENGINES, MULTI, TEXT_SPACE, imageTo3D, viewsTo3D, textToImage } from './ai.js';
 import * as store from './store.js';
 
 const $ = id => document.getElementById(id);
@@ -195,7 +195,7 @@ function createPanel() {
   out.push(slider('Longest side', 'newSize', 100, 10, 500, 5, x => x + ' mm'), go('Create model', create));
   if (usesAI) {
     const who = src === 'views' ? MULTI : ENGINES[ENGINES[engine] ? engine : 'trellis2'];
-    out.push(h('p.hint', {}, `Your ${src === 'text' ? 'description' : 'image'} is sent to the public Hugging Face Space ${who.space} (${who.by}). It is free but can queue for a few minutes.`),
+    out.push(h('p.hint', {}, `${src === 'text' ? `Your description is sent to the public Hugging Face Space ${TEXT_SPACE}, then the picture it draws goes to` : 'Your image is sent to the public Hugging Face Space'} ${who.space} (${who.by}). It is free but can queue for a few minutes.`),
       h('details', { open: !!sessionStorage.getItem('m3dc-hf') }, h('summary', {}, 'AI access'), h('label.field', {}, h('span', {}, 'Hugging Face token (optional)'), h('input', { type: 'password', autocomplete: 'off', value: sessionStorage.getItem('m3dc-hf') || '', placeholder: 'hf_…', onchange: e => sessionStorage.setItem('m3dc-hf', e.target.value.trim()) })), h('p.hint', {}, 'Raises your free quota. Use a read-only token. It is kept until you close this tab and sent only to Hugging Face.')));
   }
   return out;
@@ -490,7 +490,7 @@ function modes() {
 // A simple posed figure, so every tool can be tried without a file.
 function sampleFigure() {
   const M = (c, r = .7, m = 0) => newMaterial({ color: c, roughness: r, metalness: m }), skin = M('#e2b48f'), shirt = M('#2f7f86'), trousers = M('#3a4250'), boot = M('#8a4b2d'), hat = M('#e0572b', .5);
-  const put = (g, m, n, x, y, z = 0, r = 0) => { g.rotateZ(r); g.translate(x, y, z); return makePart({ pos: g.attributes.position.array, idx: Uint32Array.from(g.index.array), uv: g.attributes.uv.array, normal: g.attributes.normal.array }, m, n); }, cap = (r, l) => new THREE.CapsuleGeometry(r, l, 10, 20);
+  const put = (g, m, n, x, y, z = 0, r = 0) => { g.rotateZ(r); g.translate(x, y, z); return makePart({ pos: g.attributes.position.array, idx: Uint32Array.from(g.index.array), uv: g.attributes.uv.array, normal: g.attributes.normal.array }, m, n); }, cap = (r, l) => new THREE.CapsuleGeometry(r, l, 10, 20, 14);
   const p = [put(cap(.15, .26).scale(1.1, 1, .8), shirt, 'Body', 0, 1.05), put(new THREE.SphereGeometry(.15, 32, 24), skin, 'Head', 0, 1.53), put(new THREE.CylinderGeometry(.05, .06, .12, 20), skin, 'Neck', 0, 1.36), put(new THREE.SphereGeometry(.158, 32, 12, 0, Math.PI * 2, 0, Math.PI * .42), hat, 'Cap', 0, 1.55), put(new THREE.CylinderGeometry(.11, .11, .02, 24).scale(1, 1, 1.1), hat, 'Peak', 0, 1.6, .13), put(cap(.14, .06).scale(1.1, .8, .85), trousers, 'Hips', 0, .86)];
   for (const [n, s] of [['Left', 1], ['Right', -1]]) p.push(put(cap(.055, .5), shirt, `${n} arm`, s * .42, 1.24, 0, Math.PI / 2), put(new THREE.SphereGeometry(.065, 20, 16), skin, `${n} hand`, s * .75, 1.24), put(cap(.075, .62), trousers, `${n} leg`, s * .1, .47), put(new THREE.SphereGeometry(.09, 20, 16).scale(.8, .6, 1.4), boot, `${n} boot`, s * .1, .055, .04));
   return makeModel(p);
