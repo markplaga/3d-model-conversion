@@ -3,7 +3,7 @@ import { Viewer } from './viewer.js';
 import { analyse, remeshQuads, smooth, weld, bounds } from './geometry.js';
 import { segmentByShape, segmentByColour, faceCentres } from './segment.js';
 import { unwrap, boxUV } from './uv.js';
-import { maskFromImage, signedDistance, solidFromMask, reliefFromImage, visualHull, projectViews, blendViews, topIsSideways, maskBox } from './shapes.js';
+import { maskFromImage, signedDistance, solidFromMask, reliefFromImage, visualHull, projectViews, blendViews, topIsSideways, trimTop, maskBox } from './shapes.js';
 import { makeModel, makePart, newMaterial, parts, flatten, colourSampler, faceColours, splitByLabel, capPart, toSRGB, compactPart as compact } from './model.js';
 import { importFile, parseGLB, toGLB, exportModel, EXPORTS, IMPORTS, ext } from './io.js';
 import { guessJoints, bind } from './rig.js';
@@ -165,6 +165,7 @@ async function localFromViews() {
       S.note = 'The top picture was sideways, so it was turned. If the front and back look swapped, tap its rotate button twice and create again.';
     }
   }
+  if (V.top) V.top.mask = trimTop(V);
   const r = visualHull(V, res); for (const s in V) V[s].box = r.boxes[s];
   const { tex, tiles } = atlas(V), sm = smooth(r.pos, r.idx, 2), mesh = projectViews(sm, r.idx, r.size, tiles);
   say('Blending the pictures…'); await paint();

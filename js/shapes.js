@@ -167,6 +167,35 @@ export const VIEWS = {
   right: { u: [0, 0, 1], v: [0, 1, 0], n: [-1, 0, 0] },
   top: { u: [1, 0, 0], v: [0, 0, -1], n: [0, 1, 0] },
 };
+// Small things sticking out sideways in the top picture, such as car mirrors, have no
+// known height, so carving turns them into posts running down the object. Drop those whose
+// post would be far taller than the thing itself. Returns the top mask to use.
+export function trimTop(views) {
+  const { top, ...rest } = views, fb = rest.front || rest.back, lr = rest.left || rest.right;
+  if (!top || !fb || !lr) return top?.mask;
+  const { mask, w, h } = top, box = maskBox(mask, w, h), F = maskBox(fb.mask, fb.w, fb.h), L = maskBox(lr.mask, lr.w, lr.h); if (!box || !F || !L) return mask;
+  const r = Math.max(2, 0.045 * Math.min(box.w, box.h)), sd = signedDistance(mask, w, h), core = new Uint8Array(w * h); for (let i = 0; i < core.length; i++) core[i] = sd[i] > r ? 1 : 0;
+  if (!maskBox(core, w, h)) return mask;
+  // How far each pixel lies outside the outline once thin bits are shaved off.
+  const cd = signedDistance(core, w, h), out = i => -cd[i] - r, body = new Uint8Array(h), seen = new Uint8Array(w * h), kept = mask.slice();
+  for (let i = 0; i < mask.length; i++) if (mask[i] && out(i) <= 1) body[Math.floor(i / w)] = 1;
+  const flip = (views.front ? 1 : -1), side = (views.left ? -1 : 1);
+  for (let s = 0; s < mask.length; s++) {
+    if (seen[s] || !mask[s] || out(s) <= 1) continue;
+    const stack = [s], list = []; seen[s] = 1; let x0 = w, x1 = 0, y0 = h, y1 = 0, far = 0, sx = 0, sy = 0;
+    while (stack.length) {
+      const i = stack.pop(), x = i % w, y = (i - x) / w; list.push(i); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); far = Math.max(far, out(i)); sx += x; sy += y;
+      for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < mask.length && !seen[j] && mask[j] && out(j) > 1) { seen[j] = 1; stack.push(j); }
+    }
+    sx /= list.length; sy /= list.length;
+    if (far < 0.6 * r || !body[Math.round(sy)]) continue; // a rounded corner, or an end rather than a side
+    // Height of the post, in front-picture pixels, where both other outlines are solid.
+    const u = (sx - box.x0) / box.w - 0.5, d = 0.5 - (sy - box.y0) / box.h, fx = Math.floor(F.x0 + Math.min(0.98, Math.max(0.02, flip * u + 0.5)) * F.w), lx = Math.floor(L.x0 + Math.min(0.98, Math.max(0.02, side * -d + 0.5)) * L.w); let tall = 0;
+    for (let k = 0; k < F.h; k++) if (fb.mask[(F.y0 + k) * fb.w + fx] && lr.mask[Math.min(lr.h - 1, Math.floor(L.y0 + k / F.h * L.h)) * lr.w + lx]) tall++;
+    if (tall > 2 * Math.max(x1 - x0 + 1, y1 - y0 + 1) * F.w / box.w) for (const i of list) kept[i] = 0;
+  }
+  return kept;
+}
 export function visualHull(views, res = 128) {
   const V = {};
   for (const [name, { mask, w, h }] of Object.entries(views)) {
@@ -204,6 +233,7 @@ export function projectViews(pos, idx, size, tiles) {
     let bd = -Infinity; names.forEach((name, i) => { const d = facing(name, n); if (d > bd) { bd = d; label[q] = i; } });
   }
   settle(label, idx, names.length);
+  const patched = mergeIslands(label, idx, names, broad);
   for (let f = 0; f < idx.length; f += 6) {
     const best = label[f / 6], { u, v } = VIEWS[names[best]], t = tiles[names[best]], ua = u.findIndex(Boolean), va = v.findIndex(Boolean);
     for (let c = 0; c < 6; c++) {
@@ -218,7 +248,7 @@ export function projectViews(pos, idx, size, tiles) {
       out[f + c] = id;
     }
   }
-  return { pos: new Float32Array(P), idx: out, uv: new Float32Array(uv), normal: new Float32Array(N), broad: new Float32Array(W), label };
+  return { pos: new Float32Array(P), idx: out, uv: new Float32Array(uv), normal: new Float32Array(N), broad: new Float32Array(W), label, patched };
 }
 // Slopes seen from above and from the front, back or side show more detail in the latter.
 const BIAS = { front: 1.05, top: 0.7 }, facing = (name, n) => VIEWS[name].n.reduce((s, x, a) => s + x * n[a], 0) * (BIAS[name] || 1);
@@ -255,6 +285,29 @@ function settle(label, idx, count) {
   }
 }
 
+// A small step can face another way than all that surrounds it, such as a ledge in a car's
+// grille. Paint such islands from the surrounding picture. Returns which quads changed.
+function mergeIslands(label, idx, names, broad) {
+  const Q = label.length, patched = new Uint8Array(Q), seen = new Uint8Array(Q); let nv = 0; for (const i of idx) nv = Math.max(nv, i + 1);
+  const start = new Uint32Array(nv + 1), C = [0, 1, 2, 5]; for (let q = 0; q < Q; q++) for (const c of C) start[idx[q * 6 + c] + 1]++;
+  for (let v = 0; v < nv; v++) start[v + 1] += start[v]; const fill = start.slice(), at = new Uint32Array(Q * 4); for (let q = 0; q < Q; q++) for (const c of C) at[fill[idx[q * 6 + c]]++] = q;
+  for (let s = 0; s < Q; s++) {
+    if (seen[s]) continue;
+    const own = label[s], list = [s], votes = new Float64Array(names.length), n = [0, 0, 0]; seen[s] = 1;
+    for (let k = 0; k < list.length; k++) for (const c of C) {
+      const v = idx[list[k] * 6 + c]; for (let a = 0; a < 3; a++) n[a] += broad[v * 3 + a];
+      for (let e = start[v]; e < start[v + 1]; e++) { const q = at[e]; if (label[q] !== own) votes[label[q]]++; else if (!seen[q]) { seen[q] = 1; list.push(q); } }
+    }
+    if (list.length > Q * 0.02) continue;
+    const to = votes.indexOf(Math.max(...votes)); if (!votes[to] || facing(names[to], n) <= 0.1 * Math.hypot(...n)) continue;
+    for (const q of list) { label[q] = to; patched[q] = 1; }
+  }
+  // Reach a little past each island, or its rim keeps a thin line of the other picture.
+  let ring = []; patched.forEach((x, q) => { if (x) ring.push(q); });
+  for (let r = 0; r < 4; r++) { const next = []; for (const s of ring) for (const c of C) { const v = idx[s * 6 + c]; for (let e = start[v]; e < start[v + 1]; e++) { const q = at[e]; if (!patched[q] && label[q] === label[s]) { patched[q] = 1; next.push(q); } } } ring = next; }
+  return patched;
+}
+
 // Fade the pictures into each other where they meet. `mesh` comes from projectViews and
 // `image` is the picture sheet; each covered pixel becomes a mix of every view facing it.
 export function blendViews(mesh, size, tiles, image) {
@@ -263,18 +316,21 @@ export function blendViews(mesh, size, tiles, image) {
   for (let f = 0; f < idx.length; f += 3) {
     const v = [idx[f], idx[f + 1], idx[f + 2]], X = v.map(i => uv[i * 2] * w - 0.5), Y = v.map(i => uv[i * 2 + 1] * h - 0.5);
     const det = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]); if (Math.abs(det) < 1e-9) continue;
-    const own = VIEWS[names[mesh.label[Math.floor(f / 6)]]].n, tile = tiles[names[mesh.label[Math.floor(f / 6)]]];
+    const alone = mesh.patched[Math.floor(f / 6)] ? names[mesh.label[Math.floor(f / 6)]] : null, own = VIEWS[names[mesh.label[Math.floor(f / 6)]]].n, tile = tiles[names[mesh.label[Math.floor(f / 6)]]];
     const x0 = Math.max(Math.round(tile.x * w), Math.floor(Math.min(...X))), x1 = Math.min(Math.round((tile.x + tile.w) * w) - 1, Math.ceil(Math.max(...X))), y0 = Math.max(0, Math.floor(Math.min(...Y))), y1 = Math.min(h - 1, Math.ceil(Math.max(...Y)));
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const b = ((x - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (y - Y[0])) / det, c = ((X[1] - X[0]) * (y - Y[0]) - (x - X[0]) * (Y[1] - Y[0])) / det, a = 1 - b - c;
       if (a < -0.3 || b < -0.3 || c < -0.3) continue;
       const mix = (arr, k) => arr[v[0] * 3 + k] * a + arr[v[1] * 3 + k] * b + arr[v[2] * 3 + k] * c, p = [mix(pos, 0), mix(pos, 1), mix(pos, 2)], o = y * w + x;
       const z = p[0] * own[0] + p[1] * own[1] + p[2] * own[2]; if (z <= depth[o]) continue; depth[o] = z;
-      const n = [mix(broad, 0), mix(broad, 1), mix(broad, 2)], fine = [mix(normal, 0), mix(normal, 1), mix(normal, 2)]; let total = 0, r = 0, g = 0, bl = 0;
+      const n = [mix(broad, 0), mix(broad, 1), mix(broad, 2)], fine = [mix(normal, 0), mix(normal, 1), mix(normal, 2)];
+      // On a small step the surface disagrees with its surroundings: use its own picture only.
+      const agree = Math.min(1, Math.max(0, ((fine[0] * n[0] + fine[1] * n[1] + fine[2] * n[2]) / (Math.hypot(...fine) * Math.hypot(...n) || 1) - 0.85) / 0.1)), mine = names[mesh.label[Math.floor(f / 6)]]; let total = 0, r = 0, g = 0, bl = 0;
       for (const q of views) {
-        const d = facing(q.n, n); if (d <= 0.15) continue;
+        if (q.n !== mine && (alone || !agree)) continue;
+        const only = q.n === mine && (alone || !agree), d = only ? 1 : facing(q.n, n); if (d <= 0.15) continue;
         // The true surface must face the picture too, or a stripe above an edge smears below it.
-        const k = d ** 14 * Math.min(1, Math.max(0, (facing(q.n, fine) - 0.2) / 0.3)); if (!k) continue;
+        const k = d ** 14 * (q.n === mine ? 1 : agree) * (only ? 1 : Math.min(1, Math.max(0, (facing(q.n, fine) - 0.2) / 0.3))); if (!k) continue;
         const sx = Math.round((q.t.x + Math.min(0.997, Math.max(0.003, p[q.ua] * q.ku + 0.5)) * q.t.w) * w - 0.5), sy = Math.round((q.t.y + Math.min(0.997, Math.max(0.003, 0.5 - p[q.va] * q.kv)) * q.t.h) * h - 0.5), s = (sy * w + sx) * 4;
         total += k; r += src[s] * k; g += src[s + 1] * k; bl += src[s + 2] * k;
       }

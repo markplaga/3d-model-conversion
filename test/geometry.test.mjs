@@ -113,3 +113,15 @@ test('a sideways top picture is recognised, an upright or square one is left alo
   assert.equal(topIsSideways(front, side, { w: 150, h: 300 }), false);
   assert.equal(topIsSideways({ w: 100, h: 100 }, { w: 103, h: 100 }, { w: 103, h: 100 }), false);
 });
+
+test('mirrors in the top picture are trimmed, real side features are kept', async () => {
+  const { trimTop } = await import('../js/shapes.js');
+  const draw = (w, h, rects) => { const mask = new Uint8Array(w * h); for (const [x, y, a, b] of rects) for (let j = y; j < y + b; j++) mask.fill(1, j * w + x, j * w + x + a); return { mask, w, h }; };
+  const front = draw(200, 200, [[20, 40, 160, 120]]), left = draw(400, 200, [[20, 40, 360, 120]]);
+  const has = (m, x, y) => m[y * 200 + x];
+  const mirrors = trimTop({ front, left, top: draw(200, 400, [[20, 20, 160, 360], [8, 150, 12, 10], [180, 150, 12, 10]]) });
+  assert.equal(has(mirrors, 12, 155), 0); assert.equal(has(mirrors, 187, 155), 0); assert.equal(has(mirrors, 21, 21), 1); assert.equal(has(mirrors, 100, 200), 1);
+  // Thin wings: the front picture shows they are flat, so they stay.
+  const plane = trimTop({ front: draw(200, 200, [[80, 40, 40, 120], [10, 95, 180, 8]]), left, top: draw(200, 400, [[80, 20, 40, 360], [10, 198, 180, 3]]) });
+  assert.equal(has(plane, 15, 199), 1); assert.equal(has(plane, 185, 199), 1);
+});
