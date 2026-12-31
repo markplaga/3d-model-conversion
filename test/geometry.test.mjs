@@ -106,3 +106,10 @@ test('mask: plain backgrounds are removed, holes in colour are kept', () => {
   const got = maskFromImage({ data: d, width: n, height: n });
   assert.equal(got.reduce((a, b) => a + b), m.reduce((a, b) => a + b)); assert.equal(got[30 * n + 30], 1);
 });
+
+test('a sideways top picture is recognised, an upright or square one is left alone', async () => {
+  const { topIsSideways } = await import('../js/shapes.js'), front = { w: 150, h: 100 }, side = { w: 300, h: 100 };
+  assert.equal(topIsSideways(front, side, { w: 300, h: 150 }), true);
+  assert.equal(topIsSideways(front, side, { w: 150, h: 300 }), false);
+  assert.equal(topIsSideways({ w: 100, h: 100 }, { w: 103, h: 100 }, { w: 103, h: 100 }), false);
+});

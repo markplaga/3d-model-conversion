@@ -3,7 +3,7 @@ import { Viewer } from './viewer.js';
 import { analyse, remeshQuads, smooth, weld, bounds } from './geometry.js';
 import { segmentByShape, segmentByColour, faceCentres } from './segment.js';
 import { unwrap, boxUV } from './uv.js';
-import { maskFromImage, signedDistance, solidFromMask, reliefFromImage, visualHull, projectViews } from './shapes.js';
+import { maskFromImage, signedDistance, solidFromMask, reliefFromImage, visualHull, projectViews, blendViews, topIsSideways, maskBox } from './shapes.js';
 import { makeModel, makePart, newMaterial, parts, flatten, colourSampler, faceColours, splitByLabel, capPart, toSRGB, compactPart as compact } from './model.js';
 import { importFile, parseGLB, toGLB, exportModel, EXPORTS, IMPORTS, ext } from './io.js';
 import { guessJoints, bind } from './rig.js';
@@ -149,12 +149,27 @@ async function localFromImage(file, mode) {
   const p = projectViews(mode === 'inflate' ? smooth(r.pos, r.idx, 4) : r.pos, r.idx, r.size, { front: tiles.front, back: { x: 1, y: 0, w: -1, h: 1 } });
   return makeModel([makePart(p, newMaterial({ color: 0xffffff, map: tex }), 'Model', true)]);
 }
+// dir 1 turns clockwise, -1 counterclockwise.
+async function quarterTurn(file, dir = 1) {
+  const { canvas: a } = await readImage(file, 2048), c = document.createElement('canvas'); c.width = a.height; c.height = a.width;
+  const x = c.getContext('2d'); x.translate(c.width / 2, c.height / 2); x.rotate(dir * Math.PI / 2); x.drawImage(a, -a.width / 2, -a.height / 2);
+  return new File([await new Promise(r => c.toBlob(r, 'image/png'))], file.name || 'view.png', { type: 'image/png' });
+}
 async function localFromViews() {
   const V = {}, res = { fast: 80, standard: 128, high: 180 }[pref('detail', 'standard')];
   for (const s of SLOTS) if (S.views?.[s]) { const img = await readImage(S.views[s]); V[s] = { img, mask: maskFromImage(img, pref('tol', 40)), w: img.width, h: img.height }; }
+  if (V.top) {
+    const box = v => maskBox(v.mask, v.w, v.h), front = V.front || V.back, side = V.left || V.right, b = [front, side, V.top].map(v => v && box(v));
+    if (b.every(Boolean) && topIsSideways(...b)) {
+      S.views.top = await quarterTurn(S.views.top, -1); const img = await readImage(S.views.top); V.top = { img, mask: maskFromImage(img, pref('tol', 40)), w: img.width, h: img.height };
+      S.note = 'The top picture was sideways, so it was turned. If the front and back look swapped, tap its rotate button twice and create again.';
+    }
+  }
   const r = visualHull(V, res); for (const s in V) V[s].box = r.boxes[s];
-  const { tex, tiles } = atlas(V), sm = smooth(r.pos, r.idx, 2);
-  return makeModel([makePart(projectViews(sm, r.idx, r.size, tiles), newMaterial({ color: 0xffffff, map: tex }), 'Model', true)]);
+  const { tex, tiles } = atlas(V), sm = smooth(r.pos, r.idx, 2), mesh = projectViews(sm, r.idx, r.size, tiles);
+  say('Blending the pictures…'); await paint();
+  const c = tex.image, x = c.getContext('2d'), sheet = x.getImageData(0, 0, c.width, c.height); sheet.data.set(blendViews(mesh, r.size, tiles, sheet)); x.putImageData(sheet, 0, 0);
+  return makeModel([makePart(mesh, newMaterial({ color: 0xffffff, map: tex }), 'Model', true)]);
 }
 async function create() {
   const src = pref('source', 'image'), engine = pref('engine', 'inflate'), local = ['inflate', 'extrude', 'relief'].includes(engine), token = sessionStorage.getItem('m3dc-hf') || '';
@@ -172,7 +187,7 @@ async function create() {
     } else root = local ? await localFromImage(S.image, engine) : await parseGLB(await (await imageTo3D(S.image, ai)).arrayBuffer());
     if (pref('smart', false)) { say('Rebuilding as a clean quad mesh…'); await paint(); root = quadRemesh(parts(root), pref('smartQ', 5000)); }
     const long = Math.max(...new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).toArray());
-    await begin(root, name, size / long, 'Created');
+    await begin(root, name, size / long, 'Created'); if (S.note) { toast(S.note); clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 10000); S.note = null; }
   }, !local || src === 'text');
 }
 function createPanel() {
@@ -181,8 +196,8 @@ function createPanel() {
   const out = [...title('Create', 'Turn an image, several views or a description into a 3D model.'), seg('source', 'image', [['image', 'Image'], ['views', 'Multi-view'], ['text', 'Text']])];
   if (src === 'image') out.push(dropBox(S.image, S.image ? 'Replace' : 'Drop, paste or choose an image', f => { S.image = f; render(); }),
     h('label.field', {}, h('span', {}, 'Method'), select('engine', 'inflate', [['inflate', 'Inflate: rounded, on this device'], ['extrude', 'Extrude: flat cut-out, on this device'], ['relief', 'Relief: raised picture, on this device'], ...Object.entries(ENGINES).map(([k, e]) => [k, 'AI: ' + e.label])], render)));
-  if (src === 'views') out.push(h('div.slots', {}, SLOTS.map(s => dropBox(S.views?.[s], s[0].toUpperCase() + s.slice(1), f => { (S.views ??= {})[s] = f; render(); }))),
-    h('p.hint', {}, 'Left means the object’s own left side. Same pose, plain background and level camera work best.'),
+  if (src === 'views') out.push(h('div.slots', {}, SLOTS.map(s => h('div.slot', {}, dropBox(S.views?.[s], s[0].toUpperCase() + s.slice(1), f => { (S.views ??= {})[s] = f; render(); }), S.views?.[s] && iconBtn(`Rotate the ${s} picture`, TURN, async () => { try { S.views[s] = await quarterTurn(S.views[s]); render(); } catch (e) { toast(e.message, true); } })))),
+    h('p.hint', {}, 'In the top picture, the front points down. Left means the object’s own left side. Same pose, plain background and level camera work best.'),
     h('label.field', {}, h('span', {}, 'Method'), select('viewEngine', 'local', [['local', 'Carve from outlines, on this device'], ['ai', 'AI: Hunyuan3D multi-view']], render)));
   if (src === 'text') out.push(h('label.field', {}, h('span', {}, 'Description'), h('textarea', { value: S.prompt || '', placeholder: 'A round clay teapot with a bamboo handle', oninput: e => { S.prompt = e.target.value; } })),
     h('label.field', {}, h('span', {}, 'AI engine'), select('engine', 'trellis2', Object.entries(ENGINES).map(([k, e]) => [k, e.label]), render)));
@@ -230,7 +245,7 @@ const saveDraft = () => busy('Saving parts…', async () => {
   if (cap) made = parts(makeModel(made)).map(p => { const r = capPart(p); holes += r.holes; return makePart(r, p.material, p.name, r.quads); });
   await commit(makeModel(made), 'Split into parts', holes ? `Saved ${made.length} parts and closed ${holes} cut surface${holes === 1 ? '' : 's'}.` : `Saved ${made.length} parts.`);
 });
-const EYE = '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', BIN = '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', PEN = '<path d="m4 20 1-5L16 4l4 4L9 19z"/>';
+const TURN = '<path d="M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7"/>', EYE = '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', BIN = '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', PEN = '<path d="m4 20 1-5L16 4l4 4L9 19z"/>';
 const iconBtn = (label, d, f) => h('button.icon', { type: 'button', title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); f(); } }, svg(d));
 function partList() {
   return h('ul.list', {}, S.root.children.map(p => h('li' + (S.sel === p ? '.on' : ''), { onclick: () => pick(p) }, h('span.t' + (p.visible ? '' : '.off'), {}, p.name),

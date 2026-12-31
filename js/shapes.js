@@ -197,24 +197,95 @@ export function visualHull(views, res = 128) {
 // Paint a mesh from its source photos. `tiles` maps view -> {x,y,w,h} in the atlas (0..1),
 // already cropped to the object's box. Quads keep one view each so pairs stay intact.
 export function projectViews(pos, idx, size, tiles) {
-  const names = Object.keys(tiles), P = [], uv = [], out = new Uint32Array(idx.length), ids = new Map();
+  const names = Object.keys(tiles), Q = idx.length / 6, P = [], uv = [], N = [], W = [], out = new Uint32Array(idx.length), ids = new Map();
+  const { sharp, broad } = viewNormals(pos, idx), label = new Uint8Array(Q);
+  for (let q = 0; q < Q; q++) {
+    const n = [0, 0, 0]; for (const c of [0, 1, 2, 5]) for (let a = 0; a < 3; a++) n[a] += broad[idx[q * 6 + c] * 3 + a];
+    let bd = -Infinity; names.forEach((name, i) => { const d = facing(name, n); if (d > bd) { bd = d; label[q] = i; } });
+  }
+  settle(label, idx, names.length);
   for (let f = 0; f < idx.length; f += 6) {
-    const p = [0, 1, 2, 5].map(c => idx[f + c] * 3), d1 = [0, 1, 2].map(a => pos[p[2] + a] - pos[p[0] + a]), d2 = [0, 1, 2].map(a => pos[p[3] + a] - pos[p[1] + a]);
-    const n = [d1[1] * d2[2] - d1[2] * d2[1], d1[2] * d2[0] - d1[0] * d2[2], d1[0] * d2[1] - d1[1] * d2[0]];
-    let best = 0, bd = -Infinity;
-    names.forEach((name, i) => { const d = VIEWS[name].n.reduce((s, x, a) => s + x * n[a], 0) * (name === 'front' ? 1.05 : 1); if (d > bd) { bd = d; best = i; } });
-    const { u, v } = VIEWS[names[best]], t = tiles[names[best]], ua = u.findIndex(Boolean), va = v.findIndex(Boolean);
+    const best = label[f / 6], { u, v } = VIEWS[names[best]], t = tiles[names[best]], ua = u.findIndex(Boolean), va = v.findIndex(Boolean);
     for (let c = 0; c < 6; c++) {
       const key = idx[f + c] * names.length + best;
       let id = ids.get(key);
       if (id === undefined) {
         id = P.length / 3; ids.set(key, id);
         const o = idx[f + c] * 3, clamp = x => Math.min(0.997, Math.max(0.003, x));
-        P.push(pos[o], pos[o + 1], pos[o + 2]);
+        P.push(pos[o], pos[o + 1], pos[o + 2]); N.push(sharp[o], sharp[o + 1], sharp[o + 2]); W.push(broad[o], broad[o + 1], broad[o + 2]);
         uv.push(t.x + clamp(pos[o + ua] * u[ua] / size[ua] + 0.5) * t.w, t.y + clamp(0.5 - pos[o + va] * v[va] / size[va]) * t.h);
       }
       out[f + c] = id;
     }
   }
-  return { pos: new Float32Array(P), idx: out, uv: new Float32Array(uv) };
+  return { pos: new Float32Array(P), idx: out, uv: new Float32Array(uv), normal: new Float32Array(N), broad: new Float32Array(W), label };
+}
+// Slopes seen from above and from the front, back or side show more detail in the latter.
+const BIAS = { front: 1.05, top: 0.7 }, facing = (name, n) => VIEWS[name].n.reduce((s, x, a) => s + x * n[a], 0) * (BIAS[name] || 1);
+
+// Two sets of vertex normals: true ones for shading, and broad ones that ignore
+// small bumps, so neighbouring faces agree on which picture they belong to.
+function viewNormals(pos, idx) {
+  const sharp = new Float32Array(pos.length), unit = n => { for (let i = 0; i < n.length; i += 3) { const l = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1; n[i] /= l; n[i + 1] /= l; n[i + 2] /= l; } return n; };
+  for (let f = 0; f < idx.length; f += 3) {
+    const [a, b, c] = [idx[f] * 3, idx[f + 1] * 3, idx[f + 2] * 3], e = [0, 1, 2].map(k => pos[b + k] - pos[a + k]), g = [0, 1, 2].map(k => pos[c + k] - pos[a + k]);
+    const n = [e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]];
+    for (const v of [a, b, c]) for (let k = 0; k < 3; k++) sharp[v + k] += n[k];
+  }
+  unit(sharp);
+  let broad = sharp;
+  for (let r = 0; r < 12; r++) {
+    const m = new Float32Array(broad);
+    for (let f = 0; f < idx.length; f += 3) for (let c = 0; c < 3; c++) { const a = idx[f + c] * 3, b = idx[f + (c + 1) % 3] * 3; for (let k = 0; k < 3; k++) { m[a + k] += broad[b + k]; m[b + k] += broad[a + k]; } }
+    broad = unit(m);
+  }
+  return { sharp, broad };
+}
+// Remove stray quads: each takes the view most of its neighbours use.
+function settle(label, idx, count) {
+  let nv = 0; for (const i of idx) nv = Math.max(nv, i + 1);
+  for (let r = 0; r < 6; r++) {
+    const votes = new Uint16Array(nv * count);
+    label.forEach((l, q) => { for (const c of [0, 1, 2, 5]) votes[idx[q * 6 + c] * count + l]++; });
+    label.forEach((l, q) => {
+      let best = l, top = -1;
+      for (let k = 0; k < count; k++) { let s = k === l ? 0.5 : 0; for (const c of [0, 1, 2, 5]) s += votes[idx[q * 6 + c] * count + k]; if (s > top) { top = s; best = k; } }
+      label[q] = best;
+    });
+  }
+}
+
+// Fade the pictures into each other where they meet. `mesh` comes from projectViews and
+// `image` is the picture sheet; each covered pixel becomes a mix of every view facing it.
+export function blendViews(mesh, size, tiles, image) {
+  const { pos, idx, uv, broad, normal } = mesh, { width: w, height: h, data: src } = image, data = new Uint8ClampedArray(src), depth = new Float32Array(w * h).fill(-Infinity), names = Object.keys(tiles);
+  const views = names.map(n => { const { u, v } = VIEWS[n]; const ua = u.findIndex(Boolean), va = v.findIndex(Boolean); return { n, t: tiles[n], ua, va, ku: u[ua] / size[ua], kv: v[va] / size[va] }; });
+  for (let f = 0; f < idx.length; f += 3) {
+    const v = [idx[f], idx[f + 1], idx[f + 2]], X = v.map(i => uv[i * 2] * w - 0.5), Y = v.map(i => uv[i * 2 + 1] * h - 0.5);
+    const det = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]); if (Math.abs(det) < 1e-9) continue;
+    const own = VIEWS[names[mesh.label[Math.floor(f / 6)]]].n, tile = tiles[names[mesh.label[Math.floor(f / 6)]]];
+    const x0 = Math.max(Math.round(tile.x * w), Math.floor(Math.min(...X))), x1 = Math.min(Math.round((tile.x + tile.w) * w) - 1, Math.ceil(Math.max(...X))), y0 = Math.max(0, Math.floor(Math.min(...Y))), y1 = Math.min(h - 1, Math.ceil(Math.max(...Y)));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const b = ((x - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (y - Y[0])) / det, c = ((X[1] - X[0]) * (y - Y[0]) - (x - X[0]) * (Y[1] - Y[0])) / det, a = 1 - b - c;
+      if (a < -0.3 || b < -0.3 || c < -0.3) continue;
+      const mix = (arr, k) => arr[v[0] * 3 + k] * a + arr[v[1] * 3 + k] * b + arr[v[2] * 3 + k] * c, p = [mix(pos, 0), mix(pos, 1), mix(pos, 2)], o = y * w + x;
+      const z = p[0] * own[0] + p[1] * own[1] + p[2] * own[2]; if (z <= depth[o]) continue; depth[o] = z;
+      const n = [mix(broad, 0), mix(broad, 1), mix(broad, 2)], fine = [mix(normal, 0), mix(normal, 1), mix(normal, 2)]; let total = 0, r = 0, g = 0, bl = 0;
+      for (const q of views) {
+        const d = facing(q.n, n); if (d <= 0.15) continue;
+        // The true surface must face the picture too, or a stripe above an edge smears below it.
+        const k = d ** 14 * Math.min(1, Math.max(0, (facing(q.n, fine) - 0.2) / 0.3)); if (!k) continue;
+        const sx = Math.round((q.t.x + Math.min(0.997, Math.max(0.003, p[q.ua] * q.ku + 0.5)) * q.t.w) * w - 0.5), sy = Math.round((q.t.y + Math.min(0.997, Math.max(0.003, 0.5 - p[q.va] * q.kv)) * q.t.h) * h - 0.5), s = (sy * w + sx) * 4;
+        total += k; r += src[s] * k; g += src[s + 1] * k; bl += src[s + 2] * k;
+      }
+      if (total) { data[o * 4] = r / total; data[o * 4 + 1] = g / total; data[o * 4 + 2] = bl / total; data[o * 4 + 3] = 255; }
+    }
+  }
+  return data;
+}
+
+// Does the top picture fit the other views better after a quarter turn? Boxes are {w, h}.
+export function topIsSideways(front, side, top) {
+  const want = Math.log((front.w / front.h) / (side.w / side.h)), got = Math.log(top.w / top.h);
+  return Math.abs(-got - want) + 0.1 < Math.abs(got - want);
 }
